@@ -12450,21 +12450,49 @@ function apptPaintBadges(){
 /* ---------- الشاشة ---------- */
 /* Queen's customer app bridge — isolated development scaffold.
    No customer data is fetched until the server-side staff-verified Edge Function is configured. */
+/* Queen's customer bookings bridge — DEV read-only, owner-only. */
+let _qCustomerBookingsCache = null;
+let _qCustomerBookingsLoading = false;
+let _qCustomerBookingsError = '';
+function _qCustomerBookingsEsc(v){
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function loadQCustomerBookings(force){
+  if(_qCustomerBookingsLoading) return;
+  if(!force && _qCustomerBookingsCache !== null) return;
+  if(!sb || !sb.functions){ _qCustomerBookingsError='اتصال قاعدة البيانات غير جاهز.'; return; }
+  _qCustomerBookingsLoading=true; _qCustomerBookingsError='';
+  try{
+    const result = await sb.functions.invoke('customer-bookings', { method:'GET' });
+    if(result.error) throw result.error;
+    if(result.data && result.data.error) throw new Error(result.data.error);
+    _qCustomerBookingsCache = Array.isArray(result.data && result.data.bookings) ? result.data.bookings : [];
+  }catch(e){
+    _qCustomerBookingsError = (e && e.message) ? e.message : 'تعذر تحميل طلبات العملاء.';
+    _qCustomerBookingsCache = null;
+  }finally{
+    _qCustomerBookingsLoading=false;
+    if(typeof currentTab !== 'undefined' && currentTab === 'customerBookings' && typeof render === 'function') render();
+  }
+}
 function renderCustomerBookingsBridge(){
   if(!canScreen('customerBookings')) return '<div class="card empty">البند غير متاح حسب إعدادات وصلاحيات الحساب.</div>';
-  return `<div class="section-head"><h3>📲 طلبات حجوزات تطبيق العملاء</h3><button class="btn" onclick="refreshContent()">↻ تحديث</button></div>
-    <div class="card" style="max-width:850px">
-      <div class="tag tag-unpaid">الربط لم يُفعّل بعد</div>
-      <h3 style="margin:10px 0 6px">بوابة استقبال حجوزات Queen’s</h3>
-      <p class="muted" style="line-height:1.9">تم تجهيز مكان البند داخل الاستقبال وربطه بإعدادات المالك وصلاحيات الشاشات. لن يتم عرض أو تعديل بيانات العملاء قبل تشغيل وسيط اتصال آمن يتحقق من حساب موظف الاستقبال الحالي على السيرفر.</p>
-      <ul style="line-height:2;margin:8px 0">
-        <li>قراءة طلبات الحجز الجديدة من تطبيق العملاء.</li>
-        <li>تأكيد الموعد أو اقتراح موعد بديل أو رفض الطلب بسبب موثق.</li>
-        <li>إرسال تحديث الحالة إلى حساب العميل داخل التطبيق.</li>
-        <li>تسجيل الموظف والتاريخ والوقت لكل إجراء.</li>
-      </ul>
-      <div class="muted" style="font-size:12px;border-top:1px solid var(--line);padding-top:10px">حالة الاختبار: واجهة البند جاهزة؛ الاتصال الخلفي والصلاحيات على مستوى الخادم لم يتم تفعليهما بعد. لا توجد أي كتابة إلى قاعدة الإنتاج.</div>
-    </div>`;
+  if(!isOwnerSession()) return '<div class="card empty">عرض طلبات تطبيق العملاء متاح حاليًا لحساب مالك المركز فقط أثناء اختبار DEV.</div>';
+  if(_qCustomerBookingsCache === null && !_qCustomerBookingsLoading && !_qCustomerBookingsError) loadQCustomerBookings(false);
+  const refresh = '<button class="btn" onclick="_qCustomerBookingsCache=null;_qCustomerBookingsError=\'\';loadQCustomerBookings(true)">↻ تحديث الطلبات</button>';
+  if(_qCustomerBookingsLoading) return '<div class="section-head"><h3>📲 طلبات تطبيق العملاء</h3>'+refresh+'</div><div class="card">جارٍ تحميل طلبات العملاء…</div>';
+  if(_qCustomerBookingsError) return '<div class="section-head"><h3>📲 طلبات تطبيق العملاء</h3>'+refresh+'</div><div class="card"><div class="tag tag-unpaid">تعذر التحميل</div><p>'+_qCustomerBookingsEsc(_qCustomerBookingsError)+'</p><p class="muted">تأكد من نشر Edge Function باسم customer-bookings وضبط مفاتيح الخادم في Supabase.</p></div>';
+  const rows = _qCustomerBookingsCache || [];
+  const statusText = s => ({pending:'قيد المراجعة',confirmed:'مؤكد',scheduled:'تم تحديد الموعد',in_progress:'جاري التنفيذ',completed:'مكتمل',rejected:'مرفوض',cancelled:'ملغي'})[s] || s || 'قيد المراجعة';
+  const cards = rows.map(a=>{
+    const c=a.customer||{}, car=a.car||{};
+    const date=a.requested_at ? new Date(a.requested_at).toLocaleString('ar-EG') : '—';
+    return '<article class="card" style="max-width:900px;margin-bottom:12px">'+
+      '<div class="row" style="justify-content:space-between;gap:8px"><b>حجز صيانة · '+_qCustomerBookingsEsc(a.service_type)+'</b><span class="tag">'+_qCustomerBookingsEsc(statusText(a.status))+'</span></div>'+
+      '<div style="margin-top:10px;line-height:2">العميل: <b>'+_qCustomerBookingsEsc(c.full_name||'غير مسجل')+'</b><br>الهاتف: '+_qCustomerBookingsEsc(c.phone||'—')+'<br>السيارة: '+_qCustomerBookingsEsc([car.make,car.model,car.year].filter(Boolean).join(' ')||'—')+'<br>رقم اللوحة: '+_qCustomerBookingsEsc(car.plate_number||'—')+'<br>الموعد المطلوب: '+_qCustomerBookingsEsc(date)+'<br>ملاحظات العميل: '+_qCustomerBookingsEsc(a.notes||'لا توجد')+'</div>'+
+      '<div class="muted" style="margin-top:8px">رقم الطلب: '+_qCustomerBookingsEsc(a.id)+' · تاريخ الإرسال: '+_qCustomerBookingsEsc(a.created_at ? new Date(a.created_at).toLocaleString('ar-EG') : '—')+'</div></article>';
+  }).join('');
+  return '<div class="section-head"><h3>📲 طلبات تطبيق العملاء ('+rows.length+')</h3>'+refresh+'</div>'+(rows.length?cards:'<div class="card empty">لا توجد حجوزات واردة حتى الآن.</div>');
 }
 async function setCustomerBookingsFeature(enabled){
   if(!isOwnerSession()){ toast('التغيير ده لصاحب المركز فقط',true); return; }
